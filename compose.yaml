@@ -1,0 +1,93 @@
+services:
+  #database for dvwa
+  dvwa-db:
+    image: mysql:9.6.0
+    container_name: dvwa-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DVWA_DB_NAME}
+      MYSQL_USER: ${DVWA_DB_USER}
+      MYSQL_PASSWORD: ${DVWA_DB_PASS}
+    volumes:
+      - dvwa_db_data:/var/lib/mysql #for data persistence
+    restart: always
+    networks:
+      - app-network
+
+  # Damn Vulnerable Web Application
+  dvwa-app:
+    image: vulnerables/web-dvwa
+    container_name: dvwa-app
+    ports:
+      - "8080:80" #bad practice but used here to do pre waf tests
+    depends_on:
+      - dvwa-db
+    restart: always
+    networks:
+      - app-network
+
+  # bwapp's database container      
+  bwapp-db:
+    image: mysql:9.6.0
+    container_name: bwapp-db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${BWAPP_DB_NAME}
+      MYSQL_USER: ${BWAPP_DB_USER}
+      MYSQL_PASSWORD: ${BWAPP_DB_PASS}
+    volumes:
+      - bwapp_db_data:/var/lib/mysql
+    restart: always
+    networks:
+      - app-network
+  
+  # Buggy Web application
+  bwapp-app:
+    image: raesene/bwapp
+    container_name: bwapp-app
+    ports:
+      - "8081:80" # for pre waf tests (HOST:CONTAINER)
+    depends_on:
+      - bwapp-db
+    restart: always
+    networks:
+      - app-network
+
+
+  # the internal web server sitting behind WAF
+  nginx:
+    image: nginx:latest
+    container_name: nginx
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf #routes traffic to dvwa or bwapp based on url
+    depends_on:
+      - dvwa-app
+      - bwapp-app
+    restart: always
+    networks:
+      - app-network
+
+  # gateway and runs with modsecurity and the core rule set and the only service that should be exposed to users in a real world application
+  waf:
+    image: owasp/modsecurity-crs:nginx-alpine
+    container_name: waf
+    ports:
+      - "80:80" # primary entry point for post waf testings
+    restart: always
+    environment:
+      - PARANOIA=${WAF_PARANOIA} # to control how sensitive WAF is
+      - BLOCKING_PARANOIA=${BLOCKING_PARANOIA} 
+      - MODSEC_RULE_ENGINE=${MODSEC_ENGINE} # set on to block attacks
+    volumes:
+      - ./waf/proxy.conf:/etc/nginx/conf.d/proxy.conf:ro # configures waf to forward traffic to nginx
+    depends_on:
+      - nginx
+    networks:
+      - app-network
+
+volumes:
+  dvwa_db_data:
+  bwapp_db_data:
+
+networks:
+  app-network: # acts as a bridge connecting all components
